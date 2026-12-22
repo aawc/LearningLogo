@@ -28,7 +28,7 @@ fi
 
 # Gate 1: Dependency Security Audit
 echo "--- [1/3] Gate 1: Dependency Security Audit (moderate+) ---"
-if $NPM_CMD run audit; then
+if $NPM_CMD audit --audit-level=moderate; then
   echo "[PASS] Dependency security audit clean (0 moderate+ vulnerabilities)."
 else
   echo "[FAIL] Security vulnerabilities detected! Run 'npm audit' or update dependencies before committing."
