@@ -1,4 +1,4 @@
-const APP_VERSION = 'v1.0.4';
+const APP_VERSION = 'v1.7.5';
 const CACHE_NAME = 'learning-logo-' + APP_VERSION;
 const PRECACHE_ASSETS = [
   './',
