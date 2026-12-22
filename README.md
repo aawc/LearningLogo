@@ -148,7 +148,7 @@ npm install
   ```bash
   corepack npm run dev
   ```
-  Runs Vite dev server with Hot Module Replacement (HMR) at `http://localhost:5173/` (bound to `0.0.0.0`).
+  Runs Vite dev server with Hot Module Replacement (HMR) at `http://localhost:5173/` (bound to loopback `127.0.0.1` by default; pass `VITE_DEV_HOST=0.0.0.0` or `corepack npm run dev -- --host 0.0.0.0` for explicit non-loopback binding).
 
 - **Run Unit & Integration Tests**:
   ```bash
@@ -260,7 +260,7 @@ Error: ENOSPC: System limit for number of file watchers reached, watch '/path/to
 On Linux systems, file system watchers (such as Chokidar in Vite) rely on the kernel's `inotify` subsystem. The kernel limits the total number of directory and file inotify instances a user can allocate via the `fs.inotify.max_user_watches` sysctl parameter. When multiple development tools run concurrently (e.g., IDE language servers, TypeScript daemons, linters, multiple repositories, or cloudtop workstations), this limit can become completely exhausted. When Vite attempts to register inotify watches on project files, the OS returns `ENOSPC` (Error: No Space left on device).
 
 #### Repository-Level Solution (Zero Sudo Required)
-In `vite.config.ts`, the development server is configured with interval-based polling and explicit directory ignore patterns:
+In `vite.config.ts`, `resolveDevServerOptions(process.env)` configures the development server with loopback defaults (`host: '127.0.0.1'`, `port: 5173`, `allowedHosts: []`), interval-based polling, and explicit directory ignore patterns:
 
 ```typescript
 // vite.config.ts
@@ -275,16 +275,18 @@ export default defineConfig({
       },
     },
   },
-  server: {
-    host: '0.0.0.0',
-    port: 5173,
-    allowedHosts: true,
-    watch: {
-      usePolling: true,
-      interval: 200,
-      ignored: ['**/dist/**', '**/.git/**', '**/node_modules/**'],
-    },
-  },
+  server: resolveDevServerOptions(process.env),
+  // Resolves by default to:
+  // {
+  //   host: '127.0.0.1',
+  //   port: 5173,
+  //   allowedHosts: [],
+  //   watch: {
+  //     usePolling: true,
+  //     interval: 200,
+  //     ignored: ['**/dist/**', '**/.git/**', '**/node_modules/**'],
+  //   },
+  // }
 });
 ```
 
@@ -309,37 +311,30 @@ sudo sysctl -p /etc/sysctl.d/60-inotify.conf
 ### Remote Workstation & Web Proxy Host Blocking (`server.allowedHosts`)
 
 #### Issue Description
-When accessing the Vite dev server through a remote development proxy or cloud workstation proxy URL (such as `https://<port>-<session-id>.proxy.example.com` or `https://<remote-proxy-host>`), Vite may reject incoming HTTP requests with:
+When accessing the Vite dev server through a remote development proxy or cloud workstation proxy URL (such as `https://<port>-<session-id>.proxy.example.com` or `https://<remote-proxy-host>`), Vite rejects incoming HTTP requests with:
 ```text
 Blocked request. This host ("<remote-proxy-host>") is not allowed. To allow this host, add "<remote-proxy-host>" to server.allowedHosts in vite.config.js
 ```
 
 #### Defect Mechanism & Root Cause
-Vite enforces host header validation to mitigate DNS rebinding attacks. By default, Vite only permits requests targeting `localhost` and `127.0.0.1`. When accessing the dev server remotely through a cloud workstation web proxy or reverse proxy domain, the browser transmits the proxy hostname in the HTTP `Host` header. Without explicit host authorization, Vite rejects the request with HTTP 403.
+Vite enforces host header validation to mitigate DNS rebinding attacks. By default, `vite.config.ts` keeps `server.host` bound to `'127.0.0.1'` and `server.allowedHosts` set to `[]`, permitting requests targeting `localhost`, `*.localhost`, and loopback IP literals while rejecting arbitrary `Host` headers. When accessing the dev server remotely through a cloud workstation web proxy or reverse proxy domain, the browser transmits the proxy hostname in the HTTP `Host` header, so Vite rejects the request with HTTP 403 unless that host is explicitly allowlisted.
 
 #### Repository-Level Solution
-In `vite.config.ts`, `server.allowedHosts` is set to `true` (permitting remote development proxy subdomains alongside localhost):
+Use the `VITE_DEV_ALLOWED_HOSTS` environment variable to provide a comma-separated allowlist of trusted proxy hostnames or leading-dot domain suffixes without weakening defaults for local developers:
 
-```typescript
-  server: {
-    host: '0.0.0.0',
-    port: 5173,
-    allowedHosts: true,
-    watch: {
-      usePolling: true,
-      interval: 200,
-      ignored: ['**/dist/**', '**/.git/**', '**/node_modules/**'],
-    },
-  },
+```bash
+VITE_DEV_ALLOWED_HOSTS=".proxy.example.com" corepack npm run dev
 ```
 
-Alternatively, specific host domains can be explicitly listed (for example, `allowedHosts: ['.proxy.example.com', 'localhost', '127.0.0.1']`).
+- Multiple entries are comma-separated (for example, `VITE_DEV_ALLOWED_HOSTS=".proxy.example.com,dev.internal"`).
+- `resolveDevServerOptions` fails closed by throwing an `Error` if `VITE_DEV_ALLOWED_HOSTS` contains `'true'`, `'*'`, or bare/malformed dot entries (`'.'`, `'..'`), refusing to disable or bypass Vite's host-header validation.
 
 ### Remote Workstation & Container Access
 
-The dev server binds to `host: '0.0.0.0'` on port `5173` with `allowedHosts: true`. When developing on a remote workstation or container:
-- The server is accessible locally via `http://localhost:5173`.
-- The server can be accessed through SSH port forwarding or remote web proxy URLs without host blocking errors.
+By default, the dev server binds to `host: '127.0.0.1'` on port `5173` with `allowedHosts: []`. When developing on a remote workstation or container:
+- **SSH port forwarding** (`http://localhost:5173`) works out of the box with the default loopback configuration.
+- **Remote web proxy URLs** require setting `VITE_DEV_ALLOWED_HOSTS=".proxy.example.com"` (or the explicit proxy hostname) alongside the server command.
+- **Non-loopback / container interface binding** requires an explicit opt-in via `VITE_DEV_HOST=0.0.0.0` (or `VITE_DEV_HOST=true` / `corepack npm run dev -- --host 0.0.0.0`). Setting `VITE_DEV_HOST=false` or leaving it blank falls back to `'127.0.0.1'`.
 
 ### GitHub Pages Deployment Fails with `HttpError: Not Found`
 
